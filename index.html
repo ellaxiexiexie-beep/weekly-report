@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="周报生成器">
+<meta name="theme-color" content="#1c1c1e">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+/* ---- decorative blobs behind frosted glass ---- */
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;background:#f0f0f5;color:#1c1c1e;min-height:100vh;padding:20px 0 calc(36px + env(safe-area-inset-bottom, 0px));-webkit-text-size-adjust:100%;position:relative;overflow-x:hidden;display:flex;justify-content:center}
+body::before{content:"";position:fixed;top:-120px;right:-80px;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,rgba(120,140,255,.18),transparent 70%);pointer-events:none;z-index:0}
+body::after{content:"";position:fixed;bottom:-60px;left:-60px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,rgba(255,160,120,.15),transparent 70%);pointer-events:none;z-index:0}
+/* ---- container: phone-width centered ---- */
+#app{width:100%;max-width:420px;padding:0 16px;position:relative;z-index:1}
+.header{text-align:center;padding:10px 0 16px}
+.header h1{font-size:20px;color:#1c1c1e;margin:0;font-weight:700}
+.header .sub{font-size:12px;color:#8e8e93;margin-top:4px}
+/* ---- cards: stronger frosted glass ---- */
+.card{background:rgba(255,255,255,.62);border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 2px 16px rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.08);backdrop-filter:blur(32px) saturate(160%);-webkit-backdrop-filter:blur(32px) saturate(160%)}
+.card-title{font-size:13px;font-weight:600;margin-bottom:10px;color:#1c1c1e;display:flex;align-items:center;gap:6px;justify-content:space-between;text-transform:uppercase;letter-spacing:.4px}
+.card-title .left{display:flex;align-items:center;gap:6px}
+.card-title .icon{font-size:16px}
+label{font-size:11px;color:#8e8e93;display:block;margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px}
+input,textarea{width:100%;border:1px solid rgba(0,0,0,.08);border-radius:10px;padding:12px 14px;font-size:15px;font-family:inherit;line-height:1.6;-webkit-appearance:none;background:rgba(0,0,0,.015);transition:all .2s}
+input:focus,textarea:focus{outline:none;border-color:rgba(0,0,0,.2);background:rgba(255,255,255,.9);box-shadow:0 0 0 3px rgba(0,0,0,.03)}
+textarea{min-height:140px;resize:vertical}
+/* ---- date row ---- */
+.date-row{display:flex;align-items:center;gap:4px}
+.date-row input{flex:1;min-width:0;text-align:center;font-size:14px;padding:10px 4px;background:transparent;border:1px solid rgba(0,0,0,.06)}
+.date-row .arrow-btn{width:40px;height:40px;border-radius:50%;border:1px solid rgba(0,0,0,.1);background:rgba(255,255,255,.5);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all .15s;-webkit-tap-highlight-color:transparent;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.date-row .arrow-btn:active{background:rgba(0,0,0,.06);transform:scale(.94)}
+/* ---- buttons ---- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:none;border-radius:14px;padding:13px 20px;font-size:15px;font-weight:600;cursor:pointer;transition:all .15s;width:100%;-webkit-tap-highlight-color:transparent}
+.btn-primary{background:#1c1c1e;color:#fff;padding:15px 24px;font-size:16px;letter-spacing:.3px}
+.btn-primary:active{background:#3a3a3c;transform:scale(.98)}
+.btn-outline{background:rgba(255,255,255,.45);color:#1c1c1e;border:1px solid rgba(0,0,0,.1);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.btn-outline:active{background:rgba(0,0,0,.04)}
+.btn-push{background:#ff6b35;color:#fff}
+.btn-push:active{background:#e55d2b}
+.btn-sm{padding:8px 14px;font-size:13px;width:auto}
+.btn-xs{padding:5px 10px;font-size:12px;width:auto}
+.btn-group{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.btn-group .btn{flex:1}
+/* ---- output: paper feel ---- */
+.output-area{background:rgba(0,0,0,.015);border:1px solid rgba(0,0,0,.06);border-radius:14px;padding:18px;font-size:14px;line-height:2;white-space:pre-wrap;min-height:60px;max-height:360px;overflow-y:auto;word-break:break-all;color:#2c2c2e}
+.output-area:empty::after{content:"点击「生成」查看结果";color:#c7c7cc;font-size:13px}
+/* ---- toast ---- */
+.toast{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.82);color:#fff;padding:12px 24px;border-radius:12px;font-size:14px;z-index:999;pointer-events:none;opacity:0;transition:opacity .25s;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.toast.show{opacity:1}
+.hint{font-size:11px;color:#8e8e93;margin-top:5px;line-height:1.5}
+.token-section{display:none;margin-top:8px}
+.token-section.show{display:block}
+.tag{display:inline-block;background:rgba(0,0,0,.05);color:#636366;font-size:10px;padding:3px 9px;border-radius:10px;margin-left:6px;font-weight:500}
+/* ---- tabs ---- */
+.tabs{display:flex;margin-bottom:10px;border-radius:10px;background:rgba(0,0,0,.035);padding:3px}
+.tab{flex:1;text-align:center;padding:10px 6px;font-size:13px;border-radius:8px;color:#8e8e93;cursor:pointer;transition:all .15s}
+.tab.active{background:rgba(255,255,255,.75);color:#1c1c1e;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+#manualSection{display:none}
+#manualSection.show,#autoSection.show{display:block}
+/* ---- history ---- */
+.history-item{background:rgba(0,0,0,.015);border-radius:10px;padding:12px;margin-top:6px;display:flex;align-items:center;gap:8px;cursor:pointer;transition:all .15s}
+.history-item:active{background:rgba(0,0,0,.04)}
+.history-item .hi-body{flex:1;min-width:0}
+.history-item .hi-del{width:40px;height:40px;border-radius:50%;border:1px solid rgba(0,0,0,.08);background:rgba(255,255,255,.5);color:#8e8e93;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all .15s}
+.history-item .hi-del:active{background:rgba(255,59,48,.1);color:#ff3b30;border-color:rgba(255,59,48,.2)}
+.history-item .hi-date{font-size:13px;font-weight:600;color:#1c1c1e}
+.history-item .hi-preview{font-size:12px;color:#8e8e93;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.history-item .hi-meta{font-size:11px;color:#aeaeb2;margin-top:2px}
+#historyList{max-height:220px;overflow-y:auto}
+#historyList:empty::after{content:"暂无记录，生成周报后自动保存";color:#c7c7cc;font-size:12px}
+/* ---- report type tabs ---- */
+.report-type-tabs{display:flex;gap:0;margin-bottom:10px}
+.report-type-tabs .rtt{flex:1;text-align:center;padding:12px;font-size:13px;border-bottom:2px solid rgba(0,0,0,.06);color:#8e8e93;cursor:pointer;transition:all .15s}
+.report-type-tabs .rtt.active{border-bottom-color:#1c1c1e;color:#1c1c1e;font-weight:700}
+/* ---- extra bg blob for depth ---- */
+.extra-blob{position:fixed;top:50%;right:-100px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,rgba(180,180,220,.1),transparent 70%);pointer-events:none;z-index:0}
+</style>
+
+</head>
+<body>
+<div id="app">
+
+
+<div class="header">
+  <h1>周报 · 月报</h1>
+  <div class="sub">随手记录 · 一键生成 · 推送到手机</div>
+</div>
+
+<!-- Date & Mode -->
+<div class="card">
+  <div class="card-title"><div class="left">选择周期</div></div>
+  <div class="report-type-tabs">
+    <div class="rtt active" onclick="setReportType('week')">周报</div>
+    <div class="rtt" onclick="setReportType('month')">月报</div>
+  </div>
+  <div id="weekDateRow" class="date-row">
+    <button class="arrow-btn" onclick="shiftWeek(-1)">←</button>
+    <input id="weekStart" placeholder="周一" style="font-size:13px">
+    <span style="color:#ccc;flex-shrink:0">—</span>
+    <input id="weekEnd" placeholder="周五" style="font-size:13px">
+    <button class="arrow-btn" onclick="shiftWeek(1)">→</button>
+  </div>
+  <div id="monthDateRow" class="date-row" style="display:none">
+    <button class="arrow-btn" onclick="shiftMonth(-1)">←</button>
+    <input id="monthPicker" type="month" style="font-size:14px;flex:1;text-align:center">
+    <button class="arrow-btn" onclick="shiftMonth(1)">→</button>
+  </div>
+  <div style="margin-top:8px"><label>姓名</label><input id="authorName" placeholder="你的名字" maxlength="20"></div>
+</div>
+
+<!-- Input -->
+<div class="card">
+  <div class="card-title"><div class="left">输入方式</div></div>
+  <div class="tabs">
+    <div class="tab active" onclick="switchTab('auto')">智能识别</div>
+    <div class="tab" onclick="switchTab('manual')">手动填写</div>
+  </div>
+  <div id="autoSection" class="show">
+    <label>粘贴微信记录</label>
+    <textarea id="rawInput" placeholder="周一 拜访了XX客户，讨论了方案A
+周二 整理了项目进度表
+下周 跟进合同签署
+还没做完：季度预算表"></textarea>
+    <div class="hint">含「下周/待做/还没」的行→下周计划，其余→本周工作</div>
+  </div>
+  <div id="manualSection">
+    <label>本周完成</label>
+    <textarea id="thisWeekInput" placeholder="1、拜访了XX客户
+2、整理项目进度表"></textarea>
+    <label style="margin-top:6px">下周计划</label>
+    <textarea id="nextWeekInput" placeholder="1、跟进合同签署
+2、完成季度预算表"></textarea>
+  </div>
+</div>
+
+<!-- Format Reference -->
+<div class="card" id="formatCard" style="display:none">
+  <div class="card-title"><div class="left">格式参考 <span class="tag">可选</span></div><button class="btn btn-xs btn-outline" onclick="toggleFormat()">收起</button></div>
+  <label>粘贴一份旧周报，自动学习它的格式结构</label>
+  <textarea id="formatInput" placeholder="粘贴旧周报全文，如：
+【本周主要工作】（2026.6.16—2026.6.20）
+张三
+【重点工作】
+1、拜访客户...
+2、整理文档...
+【下周工作安排】
+1、跟进合同...
+2、..." style="min-height:120px"></textarea>
+  <div class="btn-group">
+    <button class="btn btn-outline btn-sm" onclick="learnFormat()">学习格式</button>
+    <button class="btn btn-outline btn-sm" onclick="clearFormat()">恢复默认</button>
+  </div>
+  <div class="hint" id="formatHint" style="display:none"></div>
+</div>
+
+<div class="btn-group">
+  <button class="btn btn-primary" onclick="generate()">生成</button>
+  <button class="btn btn-outline" onclick="loadHistoryRecord()" style="flex:0.45">历史</button>
+  <button class="btn btn-outline" onclick="toggleFormat()" style="flex:0.45">格式</button>
+  <button class="btn btn-outline" onclick="clearAll()" style="flex:0.4">清空</button>
+</div>
+
+<!-- Output -->
+<div class="card">
+  <div class="card-title"><div class="left">生成的报告 <span id="reportLabel" class="tag">周报</span></div></div>
+  <div class="output-area" id="output"></div>
+  <div class="btn-group">
+    <button class="btn btn-outline btn-sm" onclick="copyReport()">复制</button>
+    <button class="btn btn-push btn-sm" onclick="togglePush()">推送微信</button>
+  </div>
+  <div class="token-section" id="tokenSection">
+    <div style="display:flex;gap:6px">
+      <input id="pushToken" placeholder="PushPlus token" style="flex:1">
+      <button class="btn btn-push btn-sm" onclick="pushToWechat()" style="width:auto">发送</button>
+    </div>
+    <div class="hint">没有？微信扫 <a href="https://www.pushplus.plus" target="_blank" style="color:#636366">pushplus.plus</a> → 关注公众号（30秒）</div>
+  </div>
+</div>
+
+<!-- History -->
+<div class="card" id="historyCard" style="display:none">
+  <div class="card-title"><div class="left">历史记录</div><button class="btn btn-xs btn-outline" onclick="toggleHistory()">收起</button></div>
+  <div id="historyList"></div>
+  <div class="btn-group"><button class="btn btn-outline btn-sm" onclick="clearHistory()">清除全部</button></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ponytail: PWA install needs a real sw.js on same origin. Skipping for now.
+// Add when deploying to a real server.
+
+/* ============ State ============ */
+var CURRENT_TYPE='week';
+var CURRENT_WEEK={monday:null,friday:null};
+var CURRENT_MONTH={year:null,month:null};
+
+/* ============ Init ============ */
+function initDates(){
+  var d=new Date(),day=d.getDay();
+  var mondayOff=day>=5?day-1:day+6;
+  var monday=new Date(d);monday.setDate(d.getDate()-mondayOff);
+  var friday=new Date(monday);friday.setDate(monday.getDate()+4);
+  CURRENT_WEEK={monday:monday,friday:friday};
+  CURRENT_MONTH={year:d.getFullYear(),month:d.getMonth()+1};
+  renderWeekInputs();
+  renderMonthInputs();
+  document.getElementById('authorName').value=localStorage.getItem('wr_name')||'';
+  var token=localStorage.getItem('wr_pushplus_token')||'';
+  document.getElementById('pushToken').value=token;
+  if(token) document.getElementById('tokenSection').classList.add('show');
+}
+
+function fmtDate(d){return d.getFullYear()+'.'+(d.getMonth()+1)+'.'+d.getDate();}
+function isoDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+
+function parseWeekInputs(){
+  var s=document.getElementById('weekStart').value.trim();
+  var e=document.getElementById('weekEnd').value.trim();
+  var partsS=s.split('.'),partsE=e.split('.');
+  if(partsS.length===3&&partsE.length===3){
+    CURRENT_WEEK.monday=new Date(+partsS[0],+partsS[1]-1,+partsS[2]);
+    CURRENT_WEEK.friday=new Date(+partsE[0],+partsE[1]-1,+partsE[2]);
+  }
+}
+
+function renderWeekInputs(){
+  if(!CURRENT_WEEK.monday) return;
+  document.getElementById('weekStart').value=fmtDate(CURRENT_WEEK.monday);
+  document.getElementById('weekEnd').value=fmtDate(CURRENT_WEEK.friday);
+}
+
+function shiftWeek(n){
+  CURRENT_WEEK.monday.setDate(CURRENT_WEEK.monday.getDate()+n*7);
+  CURRENT_WEEK.friday.setDate(CURRENT_WEEK.friday.getDate()+n*7);
+  renderWeekInputs();
+  tryLoadExisting();
+}
+
+function renderMonthInputs(){
+  if(!CURRENT_MONTH.year) return;
+  document.getElementById('monthPicker').value=CURRENT_MONTH.year+'-'+String(CURRENT_MONTH.month).padStart(2,'0');
+}
+
+function shiftMonth(n){
+  CURRENT_MONTH.month+=n;
+  if(CURRENT_MONTH.month>12){CURRENT_MONTH.month=1;CURRENT_MONTH.year++;}
+  if(CURRENT_MONTH.month<1){CURRENT_MONTH.month=12;CURRENT_MONTH.year--;}
+  renderMonthInputs();
+}
+
+document.getElementById('weekStart').addEventListener('change',function(){
+  var p=this.value.split('.');if(p.length!==3)return;
+  CURRENT_WEEK.monday=new Date(+p[0],+p[1]-1,+p[2]);
+});
+document.getElementById('weekEnd').addEventListener('change',function(){
+  var p=this.value.split('.');if(p.length!==3)return;
+  CURRENT_WEEK.friday=new Date(+p[0],+p[1]-1,+p[2]);
+});
+document.getElementById('monthPicker').addEventListener('change',function(){
+  var v=this.value.split('-');if(v.length!==2)return;
+  CURRENT_MONTH={year:+v[0],month:+v[1]};
+});
+document.getElementById('authorName').addEventListener('blur',function(){
+  localStorage.setItem('wr_name',this.value.trim());
+});
+
+/* ============ Report type ============ */
+function setReportType(type){
+  CURRENT_TYPE=type;
+  document.querySelectorAll('.rtt').forEach(function(t,i){
+    t.classList.toggle('active',(type==='week'&&i===0)||(type==='month'&&i===1));
+  });
+  document.getElementById('weekDateRow').style.display=type==='week'?'flex':'none';
+  document.getElementById('monthDateRow').style.display=type==='month'?'flex':'none';
+  document.getElementById('reportLabel').textContent=type==='week'?'周报':'月报';
+}
+
+/* ============ Tab ============ */
+function switchTab(mode){
+  document.querySelectorAll('.tabs .tab').forEach(function(t,i){
+    t.classList.toggle('active',(mode==='auto'&&i===0)||(mode==='manual'&&i===1));
+  });
+  document.getElementById('autoSection').classList.toggle('show',mode==='auto');
+  document.getElementById('manualSection').classList.toggle('show',mode==='manual');
+}
+
+/* ============ Parse ============ */
+function parseRaw(text){
+  var thisWeek=[],nextWeek=[];
+  var lines=text.split(/[\n\r]+/);
+  var weekDays=/^(周[一二三四五六日天]|星期[一二三四五六日天])\s*[：:、.\s]+/;
+  var nextKw=/^(下周|待做|还没|未完成|计划|后续)/;
+  lines.forEach(function(line){
+    line=line.trim();if(!line)return;
+    if(nextKw.test(line)){
+      var c=line.replace(nextKw,'').replace(/^[：:、.\s]+/,'').trim();
+      if(c) nextWeek.push(c);
+    }else if(weekDays.test(line)){
+      var c=line.replace(weekDays,'').trim();
+      if(c) thisWeek.push(c);
+    }else{thisWeek.push(line);}
+  });
+  return {thisWeek:thisWeek,nextWeek:nextWeek};
+}
+
+/* ============ Records (localStorage) ============ */
+function getRecords(){try{return JSON.parse(localStorage.getItem('wr_records')||'[]');}catch(e){return[];}}
+function saveRecords(recs){localStorage.setItem('wr_records',JSON.stringify(recs));}
+
+function saveRecord(thisWeek,nextWeek,author,raw){
+  var recs=getRecords();
+  var weekStart=isoDate(CURRENT_WEEK.monday);
+  recs=recs.filter(function(r){return r.weekStart!==weekStart;});
+  recs.push({
+    weekStart:weekStart,
+    weekEnd:isoDate(CURRENT_WEEK.friday),
+    monthKey:CURRENT_WEEK.monday.getFullYear()+'-'+String(CURRENT_WEEK.monday.getMonth()+1).padStart(2,'0'),
+    thisWeek:thisWeek,
+    nextWeek:nextWeek,
+    author:author,
+    raw:raw,
+    generatedAt:new Date().toISOString()
+  });
+  if(recs.length>52) recs=recs.slice(-52);
+  saveRecords(recs);
+}
+
+function tryLoadExisting(){
+  var recs=getRecords();
+  var weekStart=isoDate(CURRENT_WEEK.monday);
+  var found=recs.find(function(r){return r.weekStart===weekStart;});
+  if(found){
+    document.getElementById('rawInput').value=found.raw||'';
+    document.getElementById('thisWeekInput').value=(found.thisWeek||[]).join('\n');
+    document.getElementById('nextWeekInput').value=(found.nextWeek||[]).join('\n');
+    if(found.author) document.getElementById('authorName').value=found.author;
+  }
+}
+
+/* ============ Format Learning ============ */
+var CUSTOM_FORMAT = null;
+
+function toggleFormat(){
+  var card = document.getElementById('formatCard');
+  card.style.display = card.style.display==='none' ? 'block' : 'none';
+}
+
+function learnFormat(){
+  var text = document.getElementById('formatInput').value.trim();
+  if(!text){showToast('请先粘贴旧周报');return;}
+
+  var lines = text.split(/[\n\r]+/);
+  var headerRegex = /^【(.+?)】/;
+  var numberRegex = /^(\d+)\s*[、，.]\s*/;
+  var template = [];
+  var currentSection = null; // 'this-week' or 'next-week'
+  var numberStyle = '1、';
+  var nameText = null;
+  var headerCount = 0;
+  var seenFirstContent = false;
+
+  for(var i = 0; i < lines.length; i++){
+    var raw = lines[i];
+    var line = raw.trim();
+
+    // Empty line → BLANK
+    if(!line){
+      template.push({type: 'BLANK'});
+      continue;
+    }
+
+    // Multi-strategy header detection
+    var isHdr = false;
+    var hdrText = line;
+
+    // Strategy 1: 【...】 brackets
+    var hm = line.match(headerRegex);
+    if(hm) isHdr = true;
+
+    // Strategy 2: ends with ：or :, short line (<30 chars), no numbering prefix
+    if(!isHdr && /[：:]$/.test(line) && line.length < 30 && !/^\d/.test(line)){
+      isHdr = true;
+      hdrText = line; // keep the ：suffix
+    }
+
+    // Strategy 3: short line starting with keyword, no colon, no numbering
+    if(!isHdr && line.length < 20 && /^(本周|下周|下月|工作|计划|安排|总结|汇报|重点|问题|进展|常规|事项)/.test(line) && !/^\d/.test(line) && !/[：:]/.test(line)){
+      isHdr = true;
+    }
+
+    if(isHdr){
+      headerCount++;
+      var kw = hm ? hm[1] : hdrText;
+      // Determine section
+      if(/下周|下月|计划|安排|后续|下步/.test(kw)){
+        currentSection = 'next-week';
+      } else if(/本周|工作|完成|重点|事项|内容|进展|汇报|常规|问题/.test(kw)){
+        currentSection = 'this-week';
+      }
+      // If very first header and ambiguous, default to this-week
+      if(headerCount === 1 && !currentSection) currentSection = 'this-week';
+      // If last header and nothing classified as next-week, classify as next-week
+      // (handled after the loop)
+
+      template.push({type: 'HEADER', text: hdrText, section: currentSection});
+      seenFirstContent = false;
+      continue;
+    }
+
+    // Name detection: short non-numbered line right after first header, before any content
+    if(!seenFirstContent && headerCount === 1 && !nameText && line.length < 15 && !/^\d/.test(line) && !/[、，。]/.test(line)){
+      nameText = line;
+      template.push({type: 'NAME', text: line});
+      continue;
+    }
+
+    // Content line (numbered or not)
+    var nm = line.match(numberRegex);
+    if(nm || seenFirstContent || headerCount > 0){
+      if(nm) numberStyle = nm[1] + (line.match(/[、，.]/)||['、'])[0] + ' ';
+      template.push({type: 'CONTENT', section: currentSection});
+      seenFirstContent = true;
+      continue;
+    }
+
+    // Fallback: treat as content
+    template.push({type: 'CONTENT', section: currentSection});
+    seenFirstContent = true;
+  }
+
+  // Post-process: if no next-week section found, classify last header as next-week
+  var hasNW = template.some(function(t){return t.section==='next-week';});
+  if(!hasNW && headerCount >= 2){
+    // Find last HEADER and mark it as next-week
+    for(var i = template.length-1; i >=0; i--){
+      if(template[i].type === 'HEADER'){
+        template[i].section = 'next-week';
+        // Also mark following CONTENT lines as next-week
+        for(var j = i+1; j < template.length; j++){
+          if(template[j].type === 'CONTENT') template[j].section = 'next-week';
+          else if(template[j].type === 'HEADER') break;
+        }
+        break;
+      }
+    }
+  }
+
+  if(!template.some(function(t){return t.type==='HEADER';})){
+    showToast('未识别到【...】格式标题');return;
+  }
+
+  CUSTOM_FORMAT = {
+    template: template,
+    numberStyle: numberStyle,
+    nameText: nameText
+  };
+
+  var hCount = template.filter(function(t){return t.type==='HEADER';}).length;
+  var twCount = template.filter(function(t){return t.type==='CONTENT' && t.section==='this-week';}).length;
+  var nwCount = template.filter(function(t){return t.type==='CONTENT' && t.section==='next-week';}).length;
+
+  var hint = document.getElementById('formatHint');
+  hint.style.display = 'block';
+  hint.innerHTML = '已学习：' + hCount + '个标题 · 本周' + twCount + '项 · 下周' + nwCount + '项 · 编号「' + numberStyle.trim() + '」';
+  hint.style.color = '#1c1c1e';
+
+  try{localStorage.setItem('wr_format_ref', text);}catch(e){}
+  showToast('格式已学习 · ' + hCount + '个标题段');
+}
+
+function clearFormat(){
+  CUSTOM_FORMAT = null;
+  document.getElementById('formatInput').value = '';
+  document.getElementById('formatHint').style.display = 'none';
+  document.getElementById('reportLabel').textContent = CURRENT_TYPE==='month'?'月报':'默认格式';
+  document.getElementById('reportLabel').style.background = 'rgba(0,0,0,.06)';
+  document.getElementById('reportLabel').style.color = '#636366';
+  try{localStorage.removeItem('wr_format_ref');}catch(e){}
+  showToast('已恢复默认格式');
+}
+
+function buildCustomReport(thisWeek, nextWeek, name){
+  if(!CUSTOM_FORMAT || !CUSTOM_FORMAT.template) return null;
+  var tpl = CUSTOM_FORMAT.template;
+  var sep = (CUSTOM_FORMAT.numberStyle || '1、').replace(/^\d+/, '').trim();
+  if(!sep) sep = '、';
+  var lines = [];
+  var twIdx = 0, nwIdx = 0;
+  var twNum = 0, nwNum = 0;
+  var isFirstHeader = true;
+  var lastName = name || '（请填写姓名）';
+
+  for(var i = 0; i < tpl.length; i++){
+    var item = tpl[i];
+
+    if(item.type === 'BLANK'){
+      lines.push('');
+    }
+    else if(item.type === 'HEADER'){
+      var hdr = item.text;
+      // Replace date in first header
+      if(isFirstHeader){
+        hdr = hdr.replace(/[（(][^）)]*\d{4}[^）)]*[）)]/g,
+          '（' + fmtDate(CURRENT_WEEK.monday) + '—' + fmtDate(CURRENT_WEEK.friday) + '）');
+        isFirstHeader = false;
+      }
+      lines.push(hdr);
+      // Reset numbering for new section
+      if(item.section === 'this-week') twNum = 0;
+      if(item.section === 'next-week') nwNum = 0;
+    }
+    else if(item.type === 'NAME'){
+      lines.push(lastName);
+    }
+    else if(item.type === 'CONTENT'){
+      if(item.section === 'this-week' && twIdx < thisWeek.length){
+        twNum++;
+        lines.push(twNum + sep + cleanItem(thisWeek[twIdx]));
+        twIdx++;
+      } else if(item.section === 'next-week' && nwIdx < nextWeek.length){
+        nwNum++;
+        lines.push(nwNum + sep + cleanItem(nextWeek[nwIdx]));
+        nwIdx++;
+      } else {
+        // No more content for this section, leave placeholder
+        lines.push('（待补充）');
+      }
+    }
+  }
+
+  return lines.join('\n').trim();
+}
+
+/* ============ Generate ============ */
+function generate(){
+  if(CURRENT_TYPE==='month'){generateMonthly();return;}
+  generateWeekly();
+}
+
+function generateWeekly(){
+  parseWeekInputs();
+  var mode=document.querySelector('.tabs .tab.active').textContent.includes('智能')?'auto':'manual';
+  var thisWeek=[],nextWeek=[];
+
+  if(mode==='auto'){
+    var raw=document.getElementById('rawInput').value.trim();
+    if(!raw){showToast('请先粘贴微信记录');return;}
+    var parsed=parseRaw(raw);
+    thisWeek=parsed.thisWeek;nextWeek=parsed.nextWeek;
+  }else{
+    var tw=document.getElementById('thisWeekInput').value.trim();
+    var nw=document.getElementById('nextWeekInput').value.trim();
+    if(!tw&&!nw){showToast('请填写工作内容');return;}
+    thisWeek=tw.split(/[\n\r]+/).filter(function(l){return l.trim();});
+    nextWeek=nw.split(/[\n\r]+/).filter(function(l){return l.trim();});
+  }
+
+  var name=document.getElementById('authorName').value.trim()||'（请填写姓名）';
+  var report;
+  if(CUSTOM_FORMAT){
+    try {
+      report = buildCustomReport(thisWeek, nextWeek, name);
+      console.log('buildCustomReport result:', report ? report.substring(0,80) : 'NULL');
+    } catch(e){
+      console.error('buildCustomReport error:', e);
+      report = null;
+    }
+  }
+  if(!report) report = buildWeeklyReport(thisWeek, nextWeek, name);
+  document.getElementById('output').textContent=report;
+  // Update label to show which format
+  var lbl = document.getElementById('reportLabel');
+  lbl.textContent = CUSTOM_FORMAT && report ? '自定义格式' : (CURRENT_TYPE==='month'?'月报':'默认格式');
+  lbl.style.background = CUSTOM_FORMAT && report ? 'rgba(0,122,255,.1)' : 'rgba(0,0,0,.06)';
+  lbl.style.color = CUSTOM_FORMAT && report ? '#007aff' : '#636366';
+  window._lastReport=report;
+
+  var raw=document.getElementById('rawInput').value.trim();
+  saveRecord(thisWeek,nextWeek,name,raw);
+  showToast('周报已生成 · 已保存');
+}
+
+function buildWeeklyReport(thisWeek,nextWeek,name){
+  var lines=[];
+  lines.push('【本周主要工作】（'+fmtDate(CURRENT_WEEK.monday)+'—'+fmtDate(CURRENT_WEEK.friday)+'）');
+  lines.push(name);
+  lines.push('');
+  lines.push('【重点工作】');
+  if(thisWeek.length){
+    thisWeek.forEach(function(item,i){lines.push((i+1)+'、'+cleanItem(item));});
+  }else{lines.push('（本周暂无记录）');}
+  lines.push('');
+  lines.push('【下周工作安排】');
+  if(nextWeek.length){
+    nextWeek.forEach(function(item,i){lines.push((i+1)+'、'+cleanItem(item));});
+  }else{lines.push('（待规划）');}
+  return lines.join('\n');
+}
+
+function generateMonthly(){
+  var recs=getRecords();
+  var monthKey=CURRENT_MONTH.year+'-'+String(CURRENT_MONTH.month).padStart(2,'0');
+  var monthRecs=recs.filter(function(r){return r.monthKey===monthKey;});
+
+  if(monthRecs.length===0){
+    showToast('本月暂无周报记录，请先生成周报');
+    return;
+  }
+
+  var allThis=[],allNext=[];
+  monthRecs.forEach(function(r){
+    (r.thisWeek||[]).forEach(function(item){allThis.push(item);});
+    (r.nextWeek||[]).forEach(function(item){allNext.push(item);});
+  });
+
+  allThis=dedupItems(allThis);
+  allNext=dedupItems(allNext);
+
+  var name=document.getElementById('authorName').value.trim()||'（请填写姓名）';
+  var lastDay=new Date(CURRENT_MONTH.year,CURRENT_MONTH.month,0);
+  var dateStr=CURRENT_MONTH.year+'.'+CURRENT_MONTH.month+'.1—'+CURRENT_MONTH.year+'.'+CURRENT_MONTH.month+'.'+lastDay.getDate();
+
+  var lines=[];
+  lines.push('【'+CURRENT_MONTH.month+'月工作总结】（'+dateStr+'）');
+  lines.push(name);
+  lines.push('');
+  lines.push('【本月重点工作】');
+  if(allThis.length){
+    allThis.forEach(function(item,i){lines.push((i+1)+'、'+cleanItem(item));});
+  }else{lines.push('（本月暂无记录）');}
+  lines.push('');
+  lines.push('【下月工作计划】');
+  if(allNext.length){
+    allNext.forEach(function(item,i){lines.push((i+1)+'、'+cleanItem(item));});
+  }else{lines.push('（待规划）');}
+
+  var report=lines.join('\n');
+  document.getElementById('output').textContent=report;
+  window._lastReport=report;
+  showToast('月报已生成（聚合 '+monthRecs.length+' 周记录）');
+}
+
+function dedupItems(items){
+  var seen={},result=[];
+  items.forEach(function(item){
+    var key=cleanItem(item).substring(0,20);
+    if(!seen[key]){seen[key]=true;result.push(item);}
+  });
+  return result;
+}
+
+function cleanItem(item){
+  return item.replace(/^[\d一二三四五六七八九十]+[、，,.\s]*/,'').trim();
+}
+
+/* ============ History ============ */
+function toggleHistory(){
+  var card=document.getElementById('historyCard');
+  var isVisible=card.style.display!=='none';
+  card.style.display=isVisible?'none':'block';
+  if(!isVisible) renderHistory();
+}
+
+function loadHistoryRecord(){
+  var card=document.getElementById('historyCard');
+  card.style.display='block';
+  renderHistory();
+}
+
+function renderHistory(){
+  var recs=getRecords().reverse();
+  var list=document.getElementById('historyList');
+  if(recs.length===0){list.innerHTML='';return;}
+  var html='';
+  recs.forEach(function(r,i){
+    var preview=(r.thisWeek||[]).slice(0,2).map(cleanItem).join('；')||'(空)';
+    html+='<div class="history-item">'
+      +'<div class="hi-body" onclick="loadRecord('+i+')">'
+        +'<div class="hi-date">'+r.weekStart+' — '+r.weekEnd+' <span class="tag">周报</span></div>'
+        +'<div class="hi-preview">'+escapeHtml(preview)+'</div>'
+        +'<div class="hi-meta">'+r.author+' · '+(r.thisWeek?r.thisWeek.length:0)+'项工作</div>'
+      +'</div>'
+      +'<div class="hi-del" onclick="event.stopPropagation();deleteRecord(\''+r.weekStart+'\')">×</div>'
+      +'</div>';
+  });
+  list.innerHTML=html;
+}
+
+function loadRecord(idx){
+  var recs=getRecords().reverse();
+  var r=recs[idx];
+  if(!r) return;
+  setReportType('week');
+  var partsS=r.weekStart.split('-'),partsE=r.weekEnd.split('-');
+  CURRENT_WEEK.monday=new Date(+partsS[0],+partsS[1]-1,+partsS[2]);
+  CURRENT_WEEK.friday=new Date(+partsE[0],+partsE[1]-1,+partsE[2]);
+  renderWeekInputs();
+  document.getElementById('rawInput').value=r.raw||'';
+  document.getElementById('thisWeekInput').value=(r.thisWeek||[]).join('\n');
+  document.getElementById('nextWeekInput').value=(r.nextWeek||[]).join('\n');
+  if(r.author) document.getElementById('authorName').value=r.author;
+  document.querySelector('.tabs .tab').click();
+  generateWeekly();
+  document.getElementById('historyCard').style.display='none';
+  showToast('已载入 '+r.weekStart+' 记录');
+}
+
+function deleteRecord(weekStart){
+  if(!confirm('删除 '+weekStart+' 的周报记录？'))return;
+  var recs=getRecords().filter(function(r){return r.weekStart!==weekStart;});
+  saveRecords(recs);
+  renderHistory();
+  showToast('已删除');
+}
+
+function clearHistory(){
+  if(confirm('确定清除所有历史记录？此操作不可恢复。')){
+    localStorage.removeItem('wr_records');
+    renderHistory();
+    showToast('已清除');
+  }
+}
+
+function escapeHtml(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+
+/* ============ Copy ============ */
+function copyReport(){
+  var text=document.getElementById('output').textContent;
+  if(!text){showToast('请先生成报告');return;}
+  if(navigator.clipboard){
+    navigator.clipboard.writeText(text).then(function(){showToast('已复制');}).catch(function(){fallbackCopy(text);});
+  }else{fallbackCopy(text);}
+}
+function fallbackCopy(text){
+  var ta=document.createElement('textarea');
+  ta.value=text;ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);
+  ta.select();
+  try{document.execCommand('copy');showToast('已复制');}catch(e){showToast('复制失败，请长按手动复制');}
+  document.body.removeChild(ta);
+}
+
+/* ============ PushPlus ============ */
+function togglePush(){
+  document.getElementById('tokenSection').classList.toggle('show');
+}
+function pushToWechat(){
+  var report=document.getElementById('output').textContent;
+  if(!report){showToast('请先生成报告');return;}
+  var token=document.getElementById('pushToken').value.trim();
+  if(!token){showToast('请输入 PushPlus Token');return;}
+  localStorage.setItem('wr_pushplus_token',token);
+  var title=CURRENT_TYPE==='week'
+    ?'周报 '+fmtDate(CURRENT_WEEK.monday)+'—'+fmtDate(CURRENT_WEEK.friday)
+    :CURRENT_MONTH.year+'年'+CURRENT_MONTH.month+'月月报';
+  fetch('https://www.pushplus.plus/send',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({token:token,title:title,content:report,template:'txt'})
+  }).then(function(r){return r.json();})
+  .then(function(data){
+    if(data.code===200) showToast('已推送到微信');
+    else showToast('推送失败: '+(data.msg||'未知错误'));
+  }).catch(function(){showToast('推送不可用，请用复制按钮');});
+}
+
+/* ============ Helpers ============ */
+function clearAll(){
+  document.getElementById('rawInput').value='';
+  document.getElementById('thisWeekInput').value='';
+  document.getElementById('nextWeekInput').value='';
+  document.getElementById('output').textContent='';
+  window._lastReport='';
+}
+function showToast(msg){
+  var t=document.getElementById('toast');
+  t.textContent=msg;t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer=setTimeout(function(){t.classList.remove('show');},1800);
+}
+initDates();
+// Restore saved format
+var savedFormat = localStorage.getItem('wr_format_ref');
+if(savedFormat){document.getElementById('formatInput').value = savedFormat;}
+
+</script>
+</div>
+<div class="extra-blob"></div>
+</body>
+</html>
