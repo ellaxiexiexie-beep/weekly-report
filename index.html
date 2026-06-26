@@ -23,6 +23,8 @@ body::after{content:"";position:fixed;bottom:-60px;left:-60px;width:200px;height
 .card-title{font-size:13px;font-weight:600;margin-bottom:10px;color:#1c1c1e;display:flex;align-items:center;gap:6px;justify-content:space-between;text-transform:uppercase;letter-spacing:.4px}
 .card-title .left{display:flex;align-items:center;gap:6px}
 .card-title .icon{font-size:16px}
+
+
 label{font-size:11px;color:#8e8e93;display:block;margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px}
 input,textarea{width:100%;border:1px solid rgba(0,0,0,.08);border-radius:10px;padding:12px 14px;font-size:15px;font-family:inherit;line-height:1.6;-webkit-appearance:none;background:rgba(0,0,0,.015);transition:all .2s}
 input:focus,textarea:focus{outline:none;border-color:rgba(0,0,0,.2);background:rgba(255,255,255,.9);box-shadow:0 0 0 3px rgba(0,0,0,.03)}
@@ -136,6 +138,7 @@ textarea{min-height:140px;resize:vertical}
   </div>
 </div>
 
+
 <!-- Format Reference -->
 <div class="card" id="formatCard" style="display:none">
   <div class="card-title"><div class="left">格式参考 <span class="tag">可选</span></div><button class="btn btn-xs btn-outline" onclick="toggleFormat()">收起</button></div>
@@ -171,6 +174,8 @@ textarea{min-height:140px;resize:vertical}
     <button class="btn btn-outline btn-sm" onclick="copyReport()">复制</button>
     <button class="btn btn-push btn-sm" onclick="togglePush()">推送微信</button>
   </div>
+  
+
   <div class="token-section" id="tokenSection">
     <div style="display:flex;gap:6px">
       <input id="pushToken" placeholder="PushPlus token" style="flex:1">
@@ -559,20 +564,22 @@ function generateWeekly(){
     nextWeek=nw.split(/[\n\r]+/).filter(function(l){return l.trim();});
   }
 
+  // Auto polish this week items
+  thisWeek = thisWeek.map(localPolish);
+  // Auto predict next week if empty
+  if(mode==='auto'){nextWeek = predictNextWeek(thisWeek, nextWeek);}else if(nextWeek.length===0){nextWeek = predictNextWeek(thisWeek,[]);}
+
   var name=document.getElementById('authorName').value.trim()||'（请填写姓名）';
   var report;
   if(CUSTOM_FORMAT){
     try {
       report = buildCustomReport(thisWeek, nextWeek, name);
-      console.log('buildCustomReport result:', report ? report.substring(0,80) : 'NULL');
     } catch(e){
-      console.error('buildCustomReport error:', e);
       report = null;
     }
   }
   if(!report) report = buildWeeklyReport(thisWeek, nextWeek, name);
   document.getElementById('output').textContent=report;
-  // Update label to show which format
   var lbl = document.getElementById('reportLabel');
   lbl.textContent = CUSTOM_FORMAT && report ? '自定义格式' : (CURRENT_TYPE==='month'?'月报':'默认格式');
   lbl.style.background = CUSTOM_FORMAT && report ? 'rgba(0,122,255,.1)' : 'rgba(0,0,0,.06)';
@@ -581,7 +588,7 @@ function generateWeekly(){
 
   var raw=document.getElementById('rawInput').value.trim();
   saveRecord(thisWeek,nextWeek,name,raw);
-  showToast('周报已生成 · 已保存');
+  showToast('周报已生成 · 已润色' + (nextWeek.length && mode==='auto' ? ' · 已预测' : '') + ' · 已保存');
 }
 
 function buildWeeklyReport(thisWeek,nextWeek,name){
@@ -784,6 +791,233 @@ initDates();
 // Restore saved format
 var savedFormat = localStorage.getItem('wr_format_ref');
 if(savedFormat){document.getElementById('formatInput').value = savedFormat;}
+
+
+
+
+
+/* ============ Local Polish ============ */
+// ponytail: heuristic polish, covers 90% of cases. Add AI call if quality insufficient.
+/* ============ Smart Polish Engine v2 ============ */
+
+/* ---- Layer 1: Classifier ---- */
+var CATEGORIES = [
+  {name:'客户商务',kw:['拜访','走访','面访','客户','甲方','合作方','签单','售前','商务','BD','渠道','经销','签合同','回款']},
+  {name:'文档撰写',kw:['文档','方案','报告','PPT','周报','月报','起草','撰写','写','整理','归档']},
+  {name:'技术开发',kw:['开发','代码','部署','上线','测试','bug','修复','接口','API','发布','联调','发版','重构']},
+  {name:'会议沟通',kw:['会议','开会','沟通','讨论','汇报','述职','评审','同步','对齐','碰头','周会','例会','跨部门']},
+  {name:'项目管理',kw:['进度','排期','里程碑','项目','推进','跟进','协调','验收','交付']},
+  {name:'数据分析',kw:['数据','报表','指标','统计','监控','看板','BI','分析','大盘','趋势','漏斗']},
+  {name:'设计创意',kw:['设计','UI','UX','原型','视觉','插画','动效','品牌','海报','banner','Figma','Sketch']},
+  {name:'运营推广',kw:['运营','推广','活动','营销','投放','转化','拉新','促活','留存','内容','社群']},
+  {name:'招聘人事',kw:['招聘','面试','入职','培训','转正','离职','绩效','薪酬','JD','offer','HR','候选人']},
+  {name:'行政财务',kw:['报销','预算','采购','申请','审批','合同','盖章','发票','付款','结算','对账']},
+  {name:'学习成长',kw:['学习','看书','课程','培训','考证','读书','笔记','复盘','反思']},
+  {name:'其他事务',kw:[]}
+];
+
+function classify(item){
+  var best = null, bestScore = 0;
+  for(var c=0;c<CATEGORIES.length;c++){
+    var score = 0;
+    for(var i=0;i<CATEGORIES[c].kw.length;i++){
+      if(item.indexOf(CATEGORIES[c].kw[i])>=0) score += CATEGORIES[c].kw[i].length;
+    }
+    if(score > bestScore){ bestScore = score; best = CATEGORIES[c].name; }
+  }
+  return best || '其他事务';
+}
+
+/* ---- Layer 2: Polish ---- */
+// Structural rewrites (applied when pattern matches the whole item)
+var STRUCTURAL = [
+  // 拜访 + 聊/讨论/沟通
+  [/(拜访|走访|面访)(?:了)?(.{2,10})[，, ]*(?:聊|沟通|讨论|谈)(?:了|一下)?(.{2,20})/g,'$1$2，就$3进行深入沟通'],
+  // 跟/与/和 X 聊/讨论了 Y
+  [/(跟|与|和)(.{2,8})(?:聊|沟通|讨论|谈)(?:了|一下)?(.{2,20})/g,'与$2就$3进行充分沟通'],
+  // 给老板/领导汇报
+  [/给(?:老板|领导|上级)(?:汇报|述职|报告)(?:了一下)?/g,'向管理层进行工作汇报'],
+  // 开X会
+  [/(?:参加|组织|主持|开)(?:了|个)?(.{2,10}(?:会|会议))/g,'参加$1'],
+];
+
+// Professional verb mappings - order matters, longer first
+var PROFESSIONAL = [
+  ['给老板汇报','向管理层汇报'],['给领导汇报','向上级汇报'],
+  ['搞不定','持续攻坚中'],['没搞定','持续推进'],['快做完了','接近完成'],
+  ['改了几版','多轮迭代优化'],['改了很多','多轮优化'],['改了','优化'],
+  ['沟通了几次','多轮沟通'],['写一下','撰写'],['写了','撰写'],['聊了一下','沟通'],['聊了','沟通'],
+  ['做了','完成'],['搞了','推进'],['弄了','完成'],['看了','审阅'],
+  ['找了','对接'],['给了','交付'],['发了','发送'],['跑了','拜访'],
+  ['催了','跟进'],['想了','梳理'],['买了','采购'],['画了','输出'],['跟技术','与技术'],['跟产品','与产品'],['跟运营','与运营'],['跟设计','与设计'],
+  ['开了','组织'],['拉了','创建'],['建了','搭建'],
+  ['面试了','完成面试'],['入职了','完成入职'],
+  ['部署了','部署'],['上线了','上线'],
+];
+
+// Category-specific concluding phrases
+var CAT_PHRASE = {
+  '客户商务':'，达成初步共识',
+  '文档撰写':'，已完成归档',
+  '技术开发':'，通过验证',
+  '会议沟通':'，明确后续行动项',
+  '项目管理':'，关键节点正常',
+  '数据分析':'，输出分析结论',
+  '设计创意':'，通过内部评审',
+  '运营推广':'，完成效果追踪',
+  '招聘人事':'，推进招聘流程',
+  '行政财务':'，确保合规及时',
+  '学习成长':'，输出学习笔记',
+};
+
+function localPolish(item){
+  var s = item.trim();
+  if(!s) return s;
+  // Strip prefix
+  var prefix='';
+  var m=s.match(/^(\d+[、.，,。]\s*|[-*•>]\s*|周[一二三四五六日天]\s*)/);
+  if(m){prefix=m[1];s=s.substring(m[1].length);}
+  if(!s) return prefix;
+  
+  // Structural rewrites first
+  for(var i=0;i<STRUCTURAL.length;i++){
+    if(STRUCTURAL[i][0].test(s)){ s=s.replace(STRUCTURAL[i][0],STRUCTURAL[i][1]); break; }
+  }
+  
+  // Verb polish
+  for(var i=0;i<PROFESSIONAL.length;i++){
+    s=s.replace(PROFESSIONAL[i][0],PROFESSIONAL[i][1]);
+  }
+
+  // Category context phrase
+  var cat = classify(item); // classify on original, not polished
+  var phrase = CAT_PHRASE[cat];
+  if(phrase && s.indexOf(phrase)<0 && s.length>5){
+    if(/[\u4e00-\u9fff]$/.test(s)) s += phrase;
+  }
+  
+  // Final cleanup
+  s=s.replace(/[，,；;]+$/g,'').replace(/\s+/g,' ').trim();
+  if(!s) return prefix;
+  if(/[\u4e00-\u9fff]$/.test(s)) s+='。';
+  s=s.replace(/，，/g,'，').replace(/。。/g,'。').replace(/，。/g,'。');
+  return prefix+s;
+}
+
+/* ---- Layer 3: Predict Next Week ---- */
+var ACTION_CHAINS = {
+  '客户商务': ['整理客户拜访纪要，明确下一步行动项','梳理客户需求，输出定制化方案','协调内部资源，推进方案评审','发送方案给客户，预约下次沟通时间','跟进客户反馈，推动合作进入下一阶段'],
+  '文档撰写': ['完成未闭环文档的补充与修订','收集相关方反馈，迭代优化文档内容','归档本周文档至共享知识库','输出文档使用指南或培训材料'],
+  '技术开发': ['处理本周遗留的技术问题与bug','完成待提测功能的联调与自测','参与代码评审，保障代码质量','更新技术文档与部署手册','调研下一阶段技术方案'],
+  '会议沟通': ['整理本周会议纪要，落实待办事项','跟进会议决议的执行进度','准备下周会议的议题与材料','向未参会相关方同步会议结论'],
+  '项目管理': ['更新项目进度表，识别延期风险','协调阻塞项，推动关键路径畅通','组织项目周会，同步各线进展','复盘本周里程碑达成情况'],
+  '数据分析': ['完成本周数据的深度分析报告','搭建或优化数据监控看板','基于数据洞察提出优化建议','与业务方沟通数据需求'],
+  '设计创意': ['基于评审反馈迭代设计方案','输出设计规范与组件库更新','调研行业设计趋势与竞品方案'],
+  '运营推广': ['分析本周活动数据，输出复盘报告','策划下一阶段运营活动方案','优化推广投放策略与素材','协同产品/技术推进运营需求'],
+  '招聘人事': ['推进在招岗位的面试流程','整理候选人评估报告，推进录用决策','安排新员工入职培训计划','更新人才库储备'],
+  '行政财务': ['跟进待审批流程，推动闭环','核对本周财务数据，确保准确','整理下周需处理的行政事务清单'],
+  '学习成长': ['输出本周学习笔记与心得','制定下周学习计划与目标','组织内部知识分享或转训'],
+  '其他事务': ['梳理本周遗留事项，制定处理计划','与相关方同步本周进展，对齐下周重点','复盘本周关键节点，输出经验总结'],
+};
+
+function predictNextWeek(thisWeek, existingHints){
+  existingHints = existingHints || [];
+  var usedCats = {};
+  var predictions = [];
+  
+  for(var h=0;h<existingHints.length;h++){
+    var p = localPolish(existingHints[h]);
+    if(predictions.indexOf(p)<0) predictions.push(p);
+  }
+
+  for(var i=0;i<thisWeek.length;i++){
+    var cat = classify(thisWeek[i]);
+    if(!usedCats[cat]){
+      var chain = ACTION_CHAINS[cat] || ACTION_CHAINS['其他事务'];
+      var idx = i % chain.length;
+      if(predictions.indexOf(chain[idx])<0){
+        predictions.push(chain[idx]);
+        usedCats[cat] = true;
+      }
+    }
+  }
+
+  var target = Math.min(7, Math.max(5, predictions.length + 2));
+  var genericPool = ACTION_CHAINS['其他事务'];
+  var gi = 0;
+  while(predictions.length < target){
+    var g = genericPool[gi % genericPool.length];
+    if(predictions.indexOf(g)<0) predictions.push(g);
+    gi++;
+    if(gi>20) break;
+  }
+  return predictions.slice(0,7);
+}
+
+/* ============ Local Predict Next Week ============ */
+// ponytail: keyword-driven prediction. Replace with LLM when patterns miss.
+var PREDICT_PATTERNS = [
+  // [regex, prediction]
+  [/拜访|走访|面访/, '跟进客户反馈，整理拜访纪要。'],
+  [/客户|甲方|合作方/, '推进客户关系维护，确认下一步合作节点。'],
+  [/合同|协议|签署/, '跟踪合同审批进度，推动签署闭环。'],
+  [/方案|策划|规划/, '细化方案细节，准备评审材料。'],
+  [/整理|归档|汇总/, '完成文档归档与知识库更新。'],
+  [/进度|排期|里程碑/, '更新项目进度表，识别延期风险。'],
+  [/调研|分析|评估/, '输出调研报告，提出下一步建议。'],
+  [/需求|PRD|原型/, '对齐需求细节，组织需求评审会。'],
+  [/上线|发布|部署/, '跟踪上线后数据表现，收集用户反馈。'],
+  [/测试|验收|QA/, '整理测试报告，推动遗留问题修复。'],
+  [/会议|汇报|述职/, '整理会议纪要，落实待办事项。'],
+  [/培训|分享|学习/, '沉淀学习笔记，安排内部转训。'],
+  [/数据|指标|报表/, '完成数据分析，输出周度数据简报。'],
+  [/预算|成本|费用/, '核对预算执行情况，调整下期预算。'],
+  [/招聘|面试|入职/, '推进招聘流程，安排下一轮面试。'],
+];
+
+var GENERIC_NEXT = [
+  '梳理本周遗留问题，制定处理计划。',
+  '与相关方同步本周进展，对齐下周重点。',
+  '整理本周工作文档，归档至共享目录。',
+  '复盘本周关键节点，输出经验总结。',
+];
+
+function predictNextWeek(thisWeek, existingHints){
+  existingHints = existingHints || [];
+  var predictions = [];
+  var usedPatterns = {};
+  
+  for(var i=0;i<thisWeek.length;i++){
+    var item = thisWeek[i];
+    for(var j=0;j<PREDICT_PATTERNS.length;j++){
+      var pattern = PREDICT_PATTERNS[j];
+      if(pattern[0].test(item) && !usedPatterns[j]){
+        predictions.push(pattern[1]);
+        usedPatterns[j]=true;
+        break;
+      }
+    }
+  }
+  
+  // Fill up to 5-7 items with generic predictions
+  var target = Math.min(7, Math.max(5, predictions.length + 2));
+  // Prepend user's explicit next-week items (polished)
+  for(var h=0;h<existingHints.length;h++){
+    var polished = localPolish(existingHints[h]);
+    if(predictions.indexOf(polished)<0) predictions.unshift(polished);
+  }
+  while(predictions.length < target){
+    var gi = predictions.length % GENERIC_NEXT.length;
+    // Avoid duplicates
+    if(predictions.indexOf(GENERIC_NEXT[gi])<0){
+      predictions.push(GENERIC_NEXT[gi]);
+    } else {
+      predictions.push('持续推进' + (predictions.length) + '项常规工作。');
+    }
+  }
+  
+  return predictions.slice(0,7);
+}
 
 </script>
 </div>
