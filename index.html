@@ -299,18 +299,52 @@ function parseRaw(text){
   var lines=text.split(/[\n\r]+/);
   var weekDays=/^(周[一二三四五六日天]|星期[一二三四五六日天])\s*[：:、.\s]+/;
   var nextKw=/^(下周|待做|还没|未完成|计划|后续)/;
+  var dateRangeRegex = /^(\d{1,2})\.(\d{1,2})\s*[-~—]\s*(\d{1,2})\.(\d{1,2})$/;
+  var currentSection = 'this-week';
+  var monDay = CURRENT_WEEK.monday.getDate();
+  var friDay = CURRENT_WEEK.friday.getDate();
+
   lines.forEach(function(line){
     line=line.trim();if(!line)return;
+
+    // Date range: compare against current week to classify
+    var dm = line.match(dateRangeRegex);
+    if(dm){
+      var sd = parseInt(dm[2]);
+      if(sd >= monDay - 3 && sd <= friDay + 1) currentSection = 'this-week';
+      else if(sd > friDay) currentSection = 'next-week';
+      return;
+    }
+
+    // Section header detection: skip the line, but update section state
+    if(/[：:]$/.test(line) && line.length < 30 && !/^\d/.test(line)){
+      if(/下周|下月|计划|安排|后续|下步/.test(line)) currentSection = 'next-week';
+      else if(/本周|工作|完成|重点|事项|内容|进展|汇报|常规|问题/.test(line)) currentSection = 'this-week';
+      return;
+    }
+
     if(nextKw.test(line)){
+      currentSection = 'next-week';
       var c=line.replace(nextKw,'').replace(/^[：:、.\s]+/,'').trim();
-      if(c) nextWeek.push(c);
+      // Filter out content that is just a section label remnant
+      if(c && c.length > 1 && !/^[：:]+$/.test(c) && !/[：:]$/.test(c)){
+        nextWeek.push(c);
+      }
     }else if(weekDays.test(line)){
       var c=line.replace(weekDays,'').trim();
       if(c) thisWeek.push(c);
-    }else{thisWeek.push(line);}
+    }else{
+      // Filter: if stripping number leaves only a section label, skip it
+      var body = line.replace(/^[\d一二三四五六七八九十]+[、，,.\s]*/,'').trim();
+      if(body.length < 5 && /[：:]/.test(body)) return;
+      if(currentSection === 'next-week') nextWeek.push(line);
+      else thisWeek.push(line);
+    }
   });
   return {thisWeek:thisWeek,nextWeek:nextWeek};
 }
+
+
 
 /* ============ Records (localStorage) ============ */
 function getRecords(){try{return JSON.parse(localStorage.getItem('wr_records')||'[]');}catch(e){return[];}}
@@ -361,6 +395,7 @@ function learnFormat(){
   var lines = text.split(/[\n\r]+/);
   var headerRegex = /^【(.+?)】/;
   var numberRegex = /^(\d+)\s*[、，.]\s*/;
+  var dateRangeRegex = /^\d{1,2}\.\d{1,2}\s*[-~—]\s*\d{1,2}\.\d{1,2}$/;
   var template = [];
   var currentSection = null; // 'this-week' or 'next-week'
   var numberStyle = '1、';
@@ -375,6 +410,15 @@ function learnFormat(){
     // Empty line → BLANK
     if(!line){
       template.push({type: 'BLANK'});
+      continue;
+    }
+    // Date range header
+    if(dateRangeRegex.test(line)){
+      headerCount++;
+      var isFirstDate = !template.some(function(t){return t.type==='HEADER' && dateRangeRegex.test(t.text);});
+      currentSection = isFirstDate ? 'this-week' : 'next-week';
+      template.push({type: 'HEADER', text: line, section: currentSection});
+      seenFirstContent = false;
       continue;
     }
 
@@ -395,6 +439,11 @@ function learnFormat(){
     // Strategy 3: short line starting with keyword, no colon, no numbering
     if(!isHdr && line.length < 20 && /^(本周|下周|下月|工作|计划|安排|总结|汇报|重点|问题|进展|常规|事项)/.test(line) && !/^\d/.test(line) && !/[：:]/.test(line)){
       isHdr = true;
+    }
+    // Strategy 4: Chinese-numbered sub-headers (一、xxx方面, 二、xxx管理)
+    if(!isHdr && /^[一二三四五六七八九十]+[、，]/.test(line) && line.length < 25 && !/[：:]/.test(line)){
+      isHdr = true;
+      hdrText = line;
     }
 
     if(isHdr){
@@ -493,48 +542,95 @@ function buildCustomReport(thisWeek, nextWeek, name){
   var tpl = CUSTOM_FORMAT.template;
   var sep = (CUSTOM_FORMAT.numberStyle || '1、').replace(/^\d+/, '').trim();
   if(!sep) sep = '、';
+
+  var hasTW = thisWeek && thisWeek.length > 0;
+  var hasNW = nextWeek && nextWeek.length > 0;
+  if(!hasTW && !hasNW) return null;
+
   var lines = [];
   var twIdx = 0, nwIdx = 0;
   var twNum = 0, nwNum = 0;
   var isFirstHeader = true;
+  var skipSection = false;
   var lastName = name || '（请填写姓名）';
+  var twInsertPos = -1; // where to insert this-week overflow
+  var nwInsertPos = -1; // where to insert next-week overflow
 
   for(var i = 0; i < tpl.length; i++){
     var item = tpl[i];
 
     if(item.type === 'BLANK'){
-      lines.push('');
+      if(!skipSection) lines.push('');
     }
     else if(item.type === 'HEADER'){
+      skipSection = false;
+      var secHas = (item.section === 'this-week') ? hasTW : hasNW;
+      if(!secHas){
+        skipSection = true;
+        continue;
+      }
+      // Peek ahead: skip if no CONTENT follows (look past sub-headers of same section)
+      var willHaveContent = false;
+      for(var pk=i+1;pk<tpl.length;pk++){
+        if(tpl[pk].type==='HEADER' && tpl[pk].section!==item.section) break;
+        if(tpl[pk].type==='CONTENT' && tpl[pk].section===item.section){ willHaveContent=true; break; }
+      }
+      if(!willHaveContent){ skipSection=true; continue; }
+      
       var hdr = item.text;
-      // Replace date in first header
       if(isFirstHeader){
         hdr = hdr.replace(/[（(][^）)]*\d{4}[^）)]*[）)]/g,
           '（' + fmtDate(CURRENT_WEEK.monday) + '—' + fmtDate(CURRENT_WEEK.friday) + '）');
         isFirstHeader = false;
       }
       lines.push(hdr);
-      // Reset numbering for new section
-      if(item.section === 'this-week') twNum = 0;
-      if(item.section === 'next-week') nwNum = 0;
+      if(item.section === 'this-week'){ twNum = 0; twInsertPos = lines.length; }
+      if(item.section === 'next-week'){ nwNum = 0; nwInsertPos = lines.length; }
     }
     else if(item.type === 'NAME'){
-      lines.push(lastName);
+      if(!skipSection) lines.push(lastName);
     }
     else if(item.type === 'CONTENT'){
+      if(skipSection) continue;
       if(item.section === 'this-week' && twIdx < thisWeek.length){
         twNum++;
         lines.push(twNum + sep + cleanItem(thisWeek[twIdx]));
         twIdx++;
+        twInsertPos = lines.length;
       } else if(item.section === 'next-week' && nwIdx < nextWeek.length){
         nwNum++;
         lines.push(nwNum + sep + cleanItem(nextWeek[nwIdx]));
         nwIdx++;
-      } else {
-        // No more content for this section, leave placeholder
-        lines.push('（待补充）');
+        nwInsertPos = lines.length;
       }
     }
+  }
+
+  // Insert overflow items at the correct section positions
+  // Collect this-week overflow
+  if(twIdx < thisWeek.length && twInsertPos >= 0){
+    var twOver = [];
+    while(twIdx < thisWeek.length){
+      twNum++;
+      twOver.push(twNum + sep + cleanItem(thisWeek[twIdx]));
+      twIdx++;
+    }
+    // Splice into lines at twInsertPos
+    var tail = lines.splice(twInsertPos);
+    lines = lines.concat(twOver, tail);
+  }
+  // Collect next-week overflow
+  if(nwIdx < nextWeek.length && nwInsertPos >= 0){
+    // Recalculate nwInsertPos since lines may have changed
+    // Find last next-week content in lines
+    var nwOver = [];
+    while(nwIdx < nextWeek.length){
+      nwNum++;
+      nwOver.push(nwNum + sep + cleanItem(nextWeek[nwIdx]));
+      nwIdx++;
+    }
+    // Append next-week overflow at the end
+    lines = lines.concat(nwOver);
   }
 
   return lines.join('\n').trim();
@@ -564,16 +660,18 @@ function generateWeekly(){
     nextWeek=nw.split(/[\n\r]+/).filter(function(l){return l.trim();});
   }
 
-  // Run pipeline
-  var result = smartGenerateReport(thisWeek, nextWeek, mode);
-  thisWeek = result.thisWeek;
-  nextWeek = result.nextWeek;
+  // Auto polish this week items
+  thisWeek = thisWeek.map(localPolish);
+  // Auto predict next week if empty
+  if(mode==='auto'){nextWeek = predictNextWeek(thisWeek, nextWeek);}else if(nextWeek.length===0){nextWeek = predictNextWeek(thisWeek,[]);}
 
   var name=document.getElementById('authorName').value.trim()||'（请填写姓名）';
   var report;
+  var usedCustom = false;
   if(CUSTOM_FORMAT){
     try {
       report = buildCustomReport(thisWeek, nextWeek, name);
+      if(report) usedCustom = true;
     } catch(e){
       report = null;
     }
@@ -581,14 +679,14 @@ function generateWeekly(){
   if(!report) report = buildWeeklyReport(thisWeek, nextWeek, name);
   document.getElementById('output').textContent=report;
   var lbl = document.getElementById('reportLabel');
-  lbl.textContent = CUSTOM_FORMAT && report ? '自定义格式' : (CURRENT_TYPE==='month'?'月报':'默认格式');
-  lbl.style.background = CUSTOM_FORMAT && report ? 'rgba(0,122,255,.1)' : 'rgba(0,0,0,.06)';
-  lbl.style.color = CUSTOM_FORMAT && report ? '#007aff' : '#636366';
+  lbl.textContent = usedCustom ? '自定义格式' : (CURRENT_TYPE==='month'?'月报':'默认格式');
+  lbl.style.background = usedCustom ? 'rgba(0,122,255,.1)' : 'rgba(0,0,0,.06)';
+  lbl.style.color = usedCustom ? '#007aff' : '#636366';
   window._lastReport=report;
 
   var raw=document.getElementById('rawInput').value.trim();
   saveRecord(thisWeek,nextWeek,name,raw);
-  showToast('周报已生成 · 已展开' + (nextWeek.length>0 ? ' · 已预测' : '') + ' · 已去重 · 已保存');
+  showToast('周报已生成 · 已润色' + (nextWeek.length && mode==='auto' ? ' · 已预测' : '') + ' · 已保存');
 }
 
 function buildWeeklyReport(thisWeek,nextWeek,name){
@@ -600,11 +698,11 @@ function buildWeeklyReport(thisWeek,nextWeek,name){
   if(thisWeek.length){
     thisWeek.forEach(function(item,i){lines.push((i+1)+'、'+cleanItem(item));});
   }else{lines.push('（本周暂无记录）');}
-  lines.push('');
-  lines.push('【下周工作安排】');
   if(nextWeek.length){
+    lines.push('');
+    lines.push('【下周工作安排】');
     nextWeek.forEach(function(item,i){lines.push((i+1)+'、'+cleanItem(item));});
-  }else{lines.push('（待规划）');}
+  }
   return lines.join('\n');
 }
 
@@ -661,7 +759,9 @@ function dedupItems(items){
 }
 
 function cleanItem(item){
-  return item.replace(/^[\d一二三四五六七八九十]+[、，,.\s]*/,'').trim();
+  var s = item.trim();
+  s = s.replace(/^[\d一二三四五六七八九十]+[、，,.\s]*/,'').replace(/^[-*•>—]\s*/,'');
+  return s.trim();
 }
 
 /* ============ History ============ */
@@ -798,250 +898,6 @@ if(savedFormat){document.getElementById('formatInput').value = savedFormat;}
 
 /* ============ Local Polish ============ */
 // ponytail: heuristic polish, covers 90% of cases. Add AI call if quality insufficient.
-/* ============ Smart Pipeline ============ */
-
-/* ---- Step 2: Filter garbage & re-classify ---- */
-var SKIP_PATTERNS = [
-  /来.*上班/, /上班第.*天/, /请假/, /调休/, /迟到/, /早退/,
-  /没干什么/, /没事/, /无事/, /没啥/, /摸鱼/, /划水/, /休息/, /啥也没干/,
-];
-
-function shouldSkip(item){
-  for(var i=0;i<SKIP_PATTERNS.length;i++){
-    if(SKIP_PATTERNS[i].test(item)) return true;
-  }
-  return false;
-}
-
-function reclassifyNextWeek(work, todo){
-  var result = {work:[], todo:todo.slice()};
-  for(var i=0;i<work.length;i++){
-    if(/下周|下月|下[周月一二三四五六日天]/.test(work[i])){
-      result.todo.push(work[i]);
-    } else {
-      result.work.push(work[i]);
-    }
-  }
-  return result;
-}
-
-/* ---- Step 3: Expand single item (13 rules, priority order) ---- */
-function expandSingleItem(item){
-  var s = item.trim();
-  if(!s || shouldSkip(s)) return null;
-
-  // Pre-clean: informal patterns
-  s = s.replace(/给老板汇报(?:了一下)?/g,'向管理层汇报');
-  s = s.replace(/给领导汇报(?:了一下)?/g,'向上级汇报');
-  s = s.replace(/汇报了一下/g,'完成汇报');
-
-  // Rule 1: 商务随行 - 跟/和/随 X 去/赴 Y 谈/考察/对接 Z
-  var m = s.match(/(?:跟|和|随)(.{1,6})(?:去|赴)(.{2,12}?)(?:考察|对接|洽谈|谈)(.{2,20})/);
-  if(m) return '随'+m[1]+'赴'+m[2]+'考察并洽谈'+m[3]+'，推动项目对接与合作意向落地';
-
-  // Rule 2: 项目洽谈
-  m = s.match(/谈(.{2,10}项目)/);
-  if(m) return '参与'+m[1]+'洽谈与前期沟通，推动合作意向落地';
-
-  // Rule 3: 修改反馈
-  if(/修改意见|优化意见|反馈/.test(s)) return s.replace(/[。！？]$/,'')+'，推动相关方案迭代与质量提升';
-
-  // Rule 4: 搜集整理
-  if(/搜集|收集|汇总|梳理/.test(s)) return s.replace(/[。！？]$/,'')+'，完善信息整合与项目管理基础';
-
-  // Rule 5: 升级优化
-  if(/改良|优化|升级|迭代/.test(s)) return s.replace(/[。！？]$/,'')+'，提升系统实用性与用户体验';
-
-  // Rule 6: 工具接入
-  if((/接入|试用|新模型/.test(s) || (/测试/.test(s) && !/部署|环境|上线/.test(s))) && !/bug|故障|修复/.test(s)) return s.replace(/[。！？]$/,'')+'，提升工作效率与开发工具链能力';
-
-  // Rule 7: 外勤出差
-  if(/外勤|出差|拜访|走访/.test(s)) return s.replace(/[。！？]$/,'')+'，开展实地考察与业务对接';
-
-  // Rule 8: 文档撰写
-  if(/写|整理|数据|文档|材料/.test(s) && !/搜集|收集|汇总/.test(s)) return s.replace(/[。！？]$/,'')+'，完成材料整理与文档归档';
-
-  // Rule 9a: 系统-修bug
-  if(/(?:系统|平台).*(?:bug|故障|修复)/.test(s)) return s.replace(/[。！？]$/,'')+'bug修复与稳定性优化';
-
-  // Rule 9b: 系统-学习
-  if(/(?:系统|平台).*(?:熟悉|摸索|学习|调研)/.test(s)) return '学习与摸索'+s.replace(/[。！？]$/,'')+'架构与功能模块';
-
-  // Rule 9c: 系统-搭建 (default for 系统/平台)
-  if(/系统|平台/.test(s)) return s.replace(/[。！？]$/,'')+'搭建与内容完善';
-
-  // Rule 10: 会议接待
-  if(/会议|接待|来访|汇报/.test(s)) return s.replace(/[。！？]$/,'')+'，完成会前准备与纪要整理';
-
-  // Rule 11: 招商园区
-  if(/招商|园区|匹配|推送/.test(s)) return s.replace(/[。！？]$/,'')+'。';
-
-  // Rule 12: 下周出行
-  m = s.match(/下周(?:要)?去(.{2,12})/);
-  if(m) return '计划赴'+m[1]+'集团开展对接拜访，推进项目合作落地';
-
-  // Rule 13: 兜底
-  if(!/[。！？]$/.test(s)) s += '。';
-  return s;
-}
-
-/* ---- Step 4: Dedup (bigram-based) ---- */
-var STOP_WORDS = ['的','了','与','及','和','相关','推进','开展','进行','完成','协调','安排','优化','完善','提升','后续','赴','在','对','为','等','协助','处理','持续'];
-
-function extractBigrams(text){
-  var clean = text.replace(/[，,。.；;、！!？?\s（）()【】\[\]]/g,'');
-  var bigrams = [];
-  for(var i=0;i<clean.length-1;i++){
-    var bg = clean.substring(i,i+2);
-    if(/^[\u4e00-\u9fff]{2}$/.test(bg) && STOP_WORDS.indexOf(bg)<0){
-      bigrams.push(bg);
-    }
-  }
-  return bigrams;
-}
-
-function deduplicateItems(items){
-  var result = [];
-  for(var i=0;i<items.length;i++){
-    var keep = true;
-    var bi = extractBigrams(items[i]);
-    for(var j=0;j<result.length;j++){
-      var bj = extractBigrams(result[j]);
-      var shared = 0;
-      for(var k=0;k<bi.length;k++){
-        if(bj.indexOf(bi[k])>=0) shared++;
-      }
-      if(shared >= 2){
-        // Keep the longer one
-        if(items[i].length > result[j].length){
-          result[j] = items[i];
-        }
-        keep = false;
-        break;
-      }
-    }
-    if(keep) result.push(items[i]);
-  }
-  return result;
-}
-
-function crossDeduplicate(nextItems, thisItems){
-  var result = [];
-  for(var i=0;i<nextItems.length;i++){
-    var keep = true;
-    var bi = extractBigrams(nextItems[i]);
-    for(var j=0;j<thisItems.length;j++){
-      var bj = extractBigrams(thisItems[j]);
-      var shared = 0;
-      for(var k=0;k<bi.length;k++){
-        if(bj.indexOf(bi[k])>=0) shared++;
-      }
-      if(shared >= 2){ keep = false; break; }
-    }
-    if(keep) result.push(nextItems[i]);
-  }
-  return result;
-}
-
-/* ---- Step 6: Infer next week ---- */
-function inferNextWeek(thisWeek){
-  var results = [];
-  var usedKeywords = {};
-  for(var i=0;i<thisWeek.length;i++){
-    var item = thisWeek[i];
-    var inferred = null;
-    if(/外勤|出差|考察|拜访|走访/.test(item) && !usedKeywords['外勤']){
-      inferred = '跟进外勤考察后续事项，梳理考察成果并推动相关合作方案落地';
-      usedKeywords['外勤'] = true;
-    } else if(/入职/.test(item) && !usedKeywords['入职']){
-      inferred = '持续跟进新同事团队融入情况，协助完善工作流程与任务分配机制';
-      usedKeywords['入职'] = true;
-    } else if(/数据|撰写|整理|文档|材料/.test(item) && !usedKeywords['数据']){
-      inferred = '持续推进相关数据整理与深度分析，为业务决策与后续规划提供数据支撑';
-      usedKeywords['数据'] = true;
-    } else if(/网页|系统|平台|开发|代码|部署/.test(item) && !usedKeywords['系统']){
-      inferred = '持续完善平台功能与用户体验，推进测试反馈收集与迭代优化';
-      usedKeywords['系统'] = true;
-    } else if(/会议|接待|来访|汇报/.test(item) && !usedKeywords['会议']){
-      inferred = '跟进会议决议事项与待办任务，推动各项后续工作按时落地';
-      usedKeywords['会议'] = true;
-    }
-    if(inferred && results.indexOf(inferred)<0) results.push(inferred);
-  }
-  if(results.length === 0){
-    results.push('梳理本周工作进展，明确下周重点工作方向与优先级');
-  }
-  return results;
-}
-
-/* ---- Main pipeline: smart_generate_report ---- */
-function smartGenerateReport(thisWeek, todoItems, mode){
-  // Step 2: Filter garbage & re-classify "下周" items
-  var classified = reclassifyNextWeek(thisWeek, todoItems);
-  var raw_work = classified.work;
-  var raw_todo = classified.todo;
-
-  // Step 3: Expand each work item
-  var expanded_work = [];
-  for(var i=0;i<raw_work.length;i++){
-    var e = expandSingleItem(raw_work[i]);
-    if(e) expanded_work.push(e);
-  }
-
-  // Step 4: Dedup within this week
-  expanded_work = deduplicateItems(expanded_work);
-
-  // Step 3: Expand each todo item
-  var expanded_todo = [];
-  for(var i=0;i<raw_todo.length;i++){
-    var e = expandSingleItem(raw_todo[i]);
-    if(e) expanded_todo.push(e);
-  }
-
-  // Step 5: Infer next week + merge
-  var inferred = inferNextWeek(expanded_work);
-  var merged_todo = expanded_todo.concat(inferred);
-
-  // Step 4: Dedup within next week
-  merged_todo = deduplicateItems(merged_todo);
-
-  // Step 4: Cross-dedup (next vs this)
-  merged_todo = crossDeduplicate(merged_todo, expanded_work);
-
-  // Fallback: if next week empty, use inference alone
-  if(merged_todo.length === 0){
-    merged_todo = deduplicateItems(inferred);
-    merged_todo = crossDeduplicate(merged_todo, expanded_work);
-  }
-
-  return {thisWeek: expanded_work, nextWeek: merged_todo};
-}
-
-/* ============ Helpers ============ */
-function clearAll(){
-  document.getElementById('rawInput').value='';
-  document.getElementById('thisWeekInput').value='';
-  document.getElementById('nextWeekInput').value='';
-  document.getElementById('output').textContent='';
-  window._lastReport='';
-}
-function showToast(msg){
-  var t=document.getElementById('toast');
-  t.textContent=msg;t.classList.add('show');
-  clearTimeout(t._timer);
-  t._timer=setTimeout(function(){t.classList.remove('show');},1800);
-}
-initDates();
-// Restore saved format
-var savedFormat = localStorage.getItem('wr_format_ref');
-if(savedFormat){document.getElementById('formatInput').value = savedFormat;}
-
-
-
-
-
-/* ============ Local Polish ============ */
-// ponytail: heuristic polish, covers 90% of cases. Add AI call if quality insufficient.
 /* ============ Smart Polish Engine v2 ============ */
 
 /* ---- Layer 1: Classifier ---- */
@@ -1072,18 +928,73 @@ function classify(item){
   return best || '其他事务';
 }
 
+// Expand terse verb-object fragments to complete professional sentences
+function TERSIFY(s){
+  var t = s.trim();
+  if(t.length > 8 && /[，。；：]/.test(t)) return t; // already complete
+  // Dictionary of common terse→professional mappings
+  var dict = {
+    '见客户':'与客户会面沟通','访客户':'拜访客户',
+    '写报告':'完成报告撰写','改报告':'完成报告修订','写方案':'完成方案撰写',
+    '理材料':'完成材料整理','理文档':'完成文档整理','归档':'完成归档',
+    '催合同':'跟进合同签署进度','签合同':'推进合同签署',
+    '做预算':'完成预算编制','做计划':'制定工作计划','做报表':'完成报表编制',
+    '写竞品':'撰写竞品分析报告','写纪要':'完成会议纪要撰写','写周报':'完成周报撰写',
+    '开会':'组织部门会议','开周会':'组织周例会','开例会':'组织部门例会',
+    '发报告':'发送报告','发邮件':'发送邮件','发通知':'发送通知',
+    '跑客户':'拜访客户','跑流程':'推进流程审批','跑审批':'推进审批流程',
+    '整理材料':'完成材料整理','整理文档':'完成文档整理','整理笔记':'完成笔记整理',
+    '跟进客户':'跟进客户反馈','跟进项目':'跟进项目进展',
+    '做调研':'开展调研工作','做分析':'完成数据分析',
+    '搞预算':'完成预算编制','搞方案':'完成方案制定',
+    '上线':'完成上线部署','测试':'完成功能测试',
+    '培训':'完成培训组织','招聘':'推进招聘流程',
+    '入职':'完成入职手续','面试':'完成面试安排',
+    '走完流程':'完成流程审批','付了':'完成付款','发大家':'已全员发送',
+    '跑一趟':'完成走访','聊了聊':'充分沟通',
+  };
+  if(dict[t]) return dict[t];
+  // Fallback: single-char verb maps
+  var completions = {
+    '见':'与','访':'拜访','聊':'沟通','谈':'洽谈',
+    '写':'撰写','改':'修改','理':'整理','做':'完成','催':'跟进',
+    '发':'发送','跑':'推进','开':'组织','拉':'创建','搞':'推进','弄':'处理'
+  };
+  // Bare single-char verb (no object)
+  if(t.length===1 && completions[t]) return completions[t];
+  // Single-char verb + object
+  var m = t.match(/^([见访聊聊谈写改理做催发跑开拉搞弄画])(.{1,10})$/);
+  if(m){
+    var v = completions[m[1]] || m[1];
+    var obj = m[2];
+    if(v==='与') return v + obj + '会面沟通';
+    if(/^客户$/.test(obj)) return v + obj + '关系';
+    return v + obj;
+  }
+  return t;
+}
+
+
 /* ---- Layer 2: Polish ---- */
 // Structural rewrites (applied when pattern matches the whole item)
 var STRUCTURAL = [
-  // 拜访 + 聊/讨论/沟通
+  // 拜访 + 聊/讨论/沟通 → 拜访X，就Y深入交流
   [/(拜访|走访|面访)(?:了)?(.{2,10})[，, ]*(?:聊|沟通|讨论|谈)(?:了|一下)?(.{2,20})/g,'$1$2，就$3进行深入沟通'],
   // 跟/与/和 X 聊/讨论了 Y
   [/(跟|与|和)(.{2,8})(?:聊|沟通|讨论|谈)(?:了|一下)?(.{2,20})/g,'与$2就$3进行充分沟通'],
   // 给老板/领导汇报
   [/给(?:老板|领导|上级)(?:汇报|述职|报告)(?:了一下)?/g,'向管理层进行工作汇报'],
-  // 开X会
+  // 开X会 → 主持/参加X会
   [/(?:参加|组织|主持|开)(?:了|个)?(.{2,10}(?:会|会议))/g,'参加$1'],
+  // X流程走完/完毕 → 完成X流程
+  [/(.{2,10}(?:流程|手续|审批))(?:走完|完毕|办完|完成)/g,'完成$1'],
+  // X问题解决 → 解决X问题
+  [/(.{2,10}(?:问题|事项))(?:已?解决|处理完|搞定)/g,'解决$1'],
+  // 跟X对接/同步了Y
+  [/(跟|和|与)(.{2,6})(?:对接|同步|确认)(?:了|一下)?(.{2,15})/g,'与$2就$3完成对接'],
 ];
+
+
 
 // Professional verb mappings - order matters, longer first
 var PROFESSIONAL = [
@@ -1097,21 +1008,31 @@ var PROFESSIONAL = [
   ['开了','组织'],['拉了','创建'],['建了','搭建'],
   ['面试了','完成面试'],['入职了','完成入职'],
   ['部署了','部署'],['上线了','上线'],
+  ['整理完了','完成整理与归档'],['整理好了','完成整理'],
+  ['开完会','完成会议'],['主持了','主持'],
+  ['跟踪了','持续跟踪'],['确认了','已确认'],
+  ['提交了','已提交'],['定稿了','完成定稿'],
+  ['走完了','已完成'],['解决了','已解决'],
+  ['发完了','已全员发送'],['同步了','已完成同步'],
+  ['对接了','完成对接'],['协调了','完成协调'],
+  ['评审了','完成评审'],['发布了','正式发布'],
+  ['处理完了','处理完毕'],['搞完了','完成'],
+  ['做完了','完成'],['写完了','撰写完成'],['整理完了','完成整理与归档'],
 ];
 
 // Category-specific concluding phrases
 var CAT_PHRASE = {
-  '客户商务':'，达成初步共识',
-  '文档撰写':'，已完成归档',
-  '技术开发':'，通过验证',
-  '会议沟通':'，明确后续行动项',
-  '项目管理':'，关键节点正常',
-  '数据分析':'，输出分析结论',
-  '设计创意':'，通过内部评审',
-  '运营推广':'，完成效果追踪',
-  '招聘人事':'，推进招聘流程',
-  '行政财务':'，确保合规及时',
-  '学习成长':'，输出学习笔记',
+  '客户商务': ['，达成初步共识','，双方沟通顺畅','，合作关系进一步巩固','，已明确下一步推进方向'],
+  '文档撰写': ['，已完成归档','，内容已通过审核','，已同步至共享知识库','，质量符合预期'],
+  '技术开发': ['，已通过功能验证','，代码已合入主分支','，性能指标达标','，无遗留阻塞问题'],
+  '会议沟通': ['，已明确后续行动项','，会议纪要已同步全员','，各方达成一致意见','，关键议题已闭环'],
+  '项目管理': ['，关键里程碑正常','，进度符合预期','，已识别风险并制定预案','，各环节衔接顺畅'],
+  '数据分析': ['，已输出分析结论','，关键指标呈向好趋势','，已同步业务方参考','，数据质量已验证'],
+  '设计创意': ['，已通过内部评审','，获得需求方认可','，设计规范保持统一','，为后续迭代奠定基础'],
+  '运营推广': ['，已完成效果追踪','，核心指标达到预期','，用户反馈积极','，积累可复用经验'],
+  '招聘人事': ['，已推进至下一环节','，候选人匹配度较高','，流程按计划进行中','，及时完成节点任务'],
+  '行政财务': ['，流程合规及时','，审核已顺利通过','，相关方已确认无误','，无遗留待处理事项'],
+  '学习成长': ['，已整理学习笔记','，收获超出预期','，部分内容已应用于实践','，对后续工作有启发'],
 };
 
 function localPolish(item){
@@ -1122,6 +1043,33 @@ function localPolish(item){
   var m=s.match(/^(\d+[、.，,。]\s*|[-*•>]\s*|周[一二三四五六日天]\s*)/);
   if(m){prefix=m[1];s=s.substring(m[1].length);}
   if(!s) return prefix;
+  
+  // Step 0: Expand terse fragments
+  // Space-separated → detect shared object first, then TERSIFY
+  var parts = s.split(/\s+/);
+  if(parts.length > 1){
+    // Try to find shared object across raw parts (before TERSIFY)
+    var shared = '';
+    for(var si=Math.min(parts[0].length, parts[1].length); si>1; si--){
+      var tail = parts[0].slice(-si);
+      var allShare = true;
+      for(var pi=1; pi<parts.length; pi++){
+        if(parts[pi].slice(-si)!==tail){ allShare=false; break; }
+      }
+      if(allShare){ shared=tail; break; }
+    }
+    if(shared && shared.length>=1){
+      // TERSIFY each verb part (without shared object), then combine
+      var verbs = parts.map(function(p){ return p.slice(0, -shared.length) || p; });
+      verbs = verbs.map(TERSIFY);
+      // Re-add shared object once
+      s = verbs.join('并') + shared;
+    } else {
+      s = parts.map(TERSIFY).join('，');
+    }
+  } else {
+    s = TERSIFY(s);
+  }
   
   // Structural rewrites first
   for(var i=0;i<STRUCTURAL.length;i++){
@@ -1135,10 +1083,26 @@ function localPolish(item){
 
   // Category context phrase
   var cat = classify(item); // classify on original, not polished
-  var phrase = CAT_PHRASE[cat];
-  if(phrase && s.indexOf(phrase)<0 && s.length>5){
-    if(/[\u4e00-\u9fff]$/.test(s)) s += phrase;
+  var phrases = CAT_PHRASE[cat] || CAT_PHRASE['其他事务'];
+  if(phrases && s.length > 5){
+    var picked = null;
+    for(var pi=0;pi<phrases.length;pi++){
+      if(s.indexOf(phrases[pi])<0){ picked=phrases[pi]; break; }
+    }
+    if(!picked) picked = phrases[Math.floor(Math.random()*phrases.length)];
+    if(/[\u4e00-\u9fff]$/.test(s)) s += picked;
   }
+  
+  // Dedup: remove repeated clauses (e.g. "纪要已发全员，纪要已同步全员")
+  var clauses = s.split(/[，,]/);
+  var seen = {}, unique = [];
+  for(var ci=0;ci<clauses.length;ci++){
+    var cl = clauses[ci].trim();
+    if(!cl) continue;
+    var key = cl.substring(0, Math.min(6, cl.length));
+    if(!seen[key]){ seen[key]=true; unique.push(cl); }
+  }
+  s = unique.join('，');
   
   // Final cleanup
   s=s.replace(/[，,；;]+$/g,'').replace(/\s+/g,' ').trim();
@@ -1146,56 +1110,6 @@ function localPolish(item){
   if(/[\u4e00-\u9fff]$/.test(s)) s+='。';
   s=s.replace(/，，/g,'，').replace(/。。/g,'。').replace(/，。/g,'。');
   return prefix+s;
-}
-
-/* ---- Layer 3: Predict Next Week ---- */
-var ACTION_CHAINS = {
-  '客户商务': ['整理客户拜访纪要，明确下一步行动项','梳理客户需求，输出定制化方案','协调内部资源，推进方案评审','发送方案给客户，预约下次沟通时间','跟进客户反馈，推动合作进入下一阶段'],
-  '文档撰写': ['完成未闭环文档的补充与修订','收集相关方反馈，迭代优化文档内容','归档本周文档至共享知识库','输出文档使用指南或培训材料'],
-  '技术开发': ['处理本周遗留的技术问题与bug','完成待提测功能的联调与自测','参与代码评审，保障代码质量','更新技术文档与部署手册','调研下一阶段技术方案'],
-  '会议沟通': ['整理本周会议纪要，落实待办事项','跟进会议决议的执行进度','准备下周会议的议题与材料','向未参会相关方同步会议结论'],
-  '项目管理': ['更新项目进度表，识别延期风险','协调阻塞项，推动关键路径畅通','组织项目周会，同步各线进展','复盘本周里程碑达成情况'],
-  '数据分析': ['完成本周数据的深度分析报告','搭建或优化数据监控看板','基于数据洞察提出优化建议','与业务方沟通数据需求'],
-  '设计创意': ['基于评审反馈迭代设计方案','输出设计规范与组件库更新','调研行业设计趋势与竞品方案'],
-  '运营推广': ['分析本周活动数据，输出复盘报告','策划下一阶段运营活动方案','优化推广投放策略与素材','协同产品/技术推进运营需求'],
-  '招聘人事': ['推进在招岗位的面试流程','整理候选人评估报告，推进录用决策','安排新员工入职培训计划','更新人才库储备'],
-  '行政财务': ['跟进待审批流程，推动闭环','核对本周财务数据，确保准确','整理下周需处理的行政事务清单'],
-  '学习成长': ['输出本周学习笔记与心得','制定下周学习计划与目标','组织内部知识分享或转训'],
-  '其他事务': ['梳理本周遗留事项，制定处理计划','与相关方同步本周进展，对齐下周重点','复盘本周关键节点，输出经验总结'],
-};
-
-function predictNextWeek(thisWeek, existingHints){
-  existingHints = existingHints || [];
-  var usedCats = {};
-  var predictions = [];
-  
-  for(var h=0;h<existingHints.length;h++){
-    var p = localPolish(existingHints[h]);
-    if(predictions.indexOf(p)<0) predictions.push(p);
-  }
-
-  for(var i=0;i<thisWeek.length;i++){
-    var cat = classify(thisWeek[i]);
-    if(!usedCats[cat]){
-      var chain = ACTION_CHAINS[cat] || ACTION_CHAINS['其他事务'];
-      var idx = i % chain.length;
-      if(predictions.indexOf(chain[idx])<0){
-        predictions.push(chain[idx]);
-        usedCats[cat] = true;
-      }
-    }
-  }
-
-  var target = Math.min(7, Math.max(5, predictions.length + 2));
-  var genericPool = ACTION_CHAINS['其他事务'];
-  var gi = 0;
-  while(predictions.length < target){
-    var g = genericPool[gi % genericPool.length];
-    if(predictions.indexOf(g)<0) predictions.push(g);
-    gi++;
-    if(gi>20) break;
-  }
-  return predictions.slice(0,7);
 }
 
 /* ============ Local Predict Next Week ============ */
@@ -1229,35 +1143,37 @@ var GENERIC_NEXT = [
 function predictNextWeek(thisWeek, existingHints){
   existingHints = existingHints || [];
   var predictions = [];
-  var usedPatterns = {};
   
+  // User's explicit next-week items go first
+  for(var h=0;h<existingHints.length;h++){
+    var polished = localPolish(existingHints[h]);
+    if(predictions.indexOf(polished)<0) predictions.push(polished);
+  }
+
+  var usedPatterns = {};
   for(var i=0;i<thisWeek.length;i++){
     var item = thisWeek[i];
     for(var j=0;j<PREDICT_PATTERNS.length;j++){
       var pattern = PREDICT_PATTERNS[j];
       if(pattern[0].test(item) && !usedPatterns[j]){
-        predictions.push(pattern[1]);
-        usedPatterns[j]=true;
-        break;
+        var p = pattern[1];
+        if(predictions.indexOf(p)<0){
+          predictions.push(p);
+          usedPatterns[j]=true;
+          break;
+        }
       }
     }
   }
   
   // Fill up to 5-7 items with generic predictions
   var target = Math.min(7, Math.max(5, predictions.length + 2));
-  // Prepend user's explicit next-week items (polished)
-  for(var h=0;h<existingHints.length;h++){
-    var polished = localPolish(existingHints[h]);
-    if(predictions.indexOf(polished)<0) predictions.unshift(polished);
-  }
+  var gi = 0;
   while(predictions.length < target){
-    var gi = predictions.length % GENERIC_NEXT.length;
-    // Avoid duplicates
-    if(predictions.indexOf(GENERIC_NEXT[gi])<0){
-      predictions.push(GENERIC_NEXT[gi]);
-    } else {
-      predictions.push('持续推进' + (predictions.length) + '项常规工作。');
-    }
+    var g = GENERIC_NEXT[gi % GENERIC_NEXT.length];
+    if(predictions.indexOf(g)<0) predictions.push(g);
+    gi++;
+    if(gi>20) break;
   }
   
   return predictions.slice(0,7);
