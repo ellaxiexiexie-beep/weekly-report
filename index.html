@@ -298,7 +298,7 @@ function parseRaw(text){
   var thisWeek=[],nextWeek=[];
   var lines=text.split(/[\n\r]+/);
   var weekDays=/^(周[一二三四五六日天]|星期[一二三四五六日天])\s*[：:、.\s]+/;
-  var nextKw=/^(下周|待做|还没|未完成|计划|后续)/;
+  var nextKw=/^(下周|待做|还没做完|还没做|还没|未完成|计划|后续)/;
   var dateRangeRegex = /^(\d{1,2})\.(\d{1,2})\s*[-~—]\s*(\d{1,2})\.(\d{1,2})$/;
   var currentSection = 'this-week';
   var monDay = CURRENT_WEEK.monday.getDate();
@@ -323,9 +323,16 @@ function parseRaw(text){
       return;
     }
 
+    // Handle '做完：' / '做完：' as done-item markers (strip prefix, treat as thisWeek)
+    if(/^做[完]?\s*[：:]/.test(line)){
+      var c=line.replace(/^做[完]?\s*[：:]\s*/,'').trim();
+      if(c && c.length > 1) thisWeek.push(c);
+      return;
+    }
+
     if(nextKw.test(line)){
       currentSection = 'next-week';
-      var c=line.replace(nextKw,'').replace(/^[：:、.\s]+/,'').trim();
+      var c=line.replace(nextKw,'').replace(/^(?:做[完]?|没做完)?[：:、.\s]+/,'').replace(/^(?:做[完]?|没做完)\s*/,'').trim();
       // Filter out content that is just a section label remnant
       if(c && c.length > 1 && !/^[：:]+$/.test(c) && !/[：:]$/.test(c)){
         nextWeek.push(c);
@@ -334,8 +341,10 @@ function parseRaw(text){
       var c=line.replace(weekDays,'').trim();
       if(c) thisWeek.push(c);
     }else{
-      // Filter: if stripping number leaves only a section label, skip it
+      // Filter: skip 【xxx】 headers and section labels
+      if(/^【[^】]+】$/.test(line)) return;
       var body = line.replace(/^[\d一二三四五六七八九十]+[、，,.\s]*/,'').trim();
+      if(/^【[^】]+】$/.test(body)) return;
       if(body.length < 5 && /[：:]/.test(body)) return;
       if(currentSection === 'next-week') nextWeek.push(line);
       else thisWeek.push(line);
@@ -717,9 +726,10 @@ function generateMonthly(){
   }
 
   var allThis=[],allNext=[];
+  var isHeader = function(s){ return /^【[^】]+】$/.test(s.trim()); };
   monthRecs.forEach(function(r){
-    (r.thisWeek||[]).forEach(function(item){allThis.push(item);});
-    (r.nextWeek||[]).forEach(function(item){allNext.push(item);});
+    (r.thisWeek||[]).forEach(function(item){ if(!isHeader(item)) allThis.push(item); });
+    (r.nextWeek||[]).forEach(function(item){ if(!isHeader(item)) allNext.push(item); });
   });
 
   allThis=dedupItems(allThis);
@@ -760,7 +770,7 @@ function dedupItems(items){
 
 function cleanItem(item){
   var s = item.trim();
-  s = s.replace(/^[\d一二三四五六七八九十]+[、，,.\s]*/,'').replace(/^[-*•>—]\s*/,'');
+  s = s.replace(/^【[^】]+】\s*/,'').replace(/^[\d一二三四五六七八九十]+[、，,.\s]*/,'').replace(/^[-*•>—]\s*/,'');
   return s.trim();
 }
 
@@ -950,8 +960,8 @@ function TERSIFY(s){
     '上线':'完成上线部署','测试':'完成功能测试',
     '培训':'完成培训组织','招聘':'推进招聘流程',
     '入职':'完成入职手续','面试':'完成面试安排',
-    '走完流程':'完成流程审批','付了':'完成付款','发大家':'已全员发送',
-    '跑一趟':'完成走访','聊了聊':'充分沟通',
+    '做完':'已完成','走完流程':'完成流程审批','付了':'完成付款','发大家':'已全员发送',
+    '跑一趟':'完成走访','处理线上问题':'排查并修复线上问题','周会汇报':'完成周会工作汇报','聊了聊':'充分沟通',
   };
   if(dict[t]) return dict[t];
   // Fallback: single-char verb maps
@@ -978,6 +988,15 @@ function TERSIFY(s){
 /* ---- Layer 2: Polish ---- */
 // Structural rewrites (applied when pattern matches the whole item)
 var STRUCTURAL = [
+  // Colloquial cleanup patterns
+  [/走完.{0,6}(?:流程|手续|审批).{0,4}(?:归档|完毕|完成)(?:了)?/g,'已完成流程审批并归档'],
+  [/(.{2,20}(?:合同|项目|方案))(?:走完|搞定|办完)(?:.{0,6}(?:流程|手续))?(?:归档|完毕|完成)(?:了)?/g,'已完成流程审批并归档'],
+  [/(.{2,16}(?:发票|票据|报销|付款))(?:搞定|付了|付完|结清)(?:了)?/g,'已完成付款'],
+  [/搞定付了/g,'已完成付款'],
+  [/发大家了/g,'已同步全员'],
+  [/碰了(.{1,10}(?:方案|设计|需求))/g,'就$1进行初步沟通'],
+  [/整理完毕/g,'完成整理'],
+  // Original patterns below
   // 拜访 + 聊/讨论/沟通 → 拜访X，就Y深入交流
   [/(拜访|走访|面访)(?:了)?(.{2,10})[，, ]*(?:聊|沟通|讨论|谈)(?:了|一下)?(.{2,20})/g,'$1$2，就$3进行深入沟通'],
   // 跟/与/和 X 聊/讨论了 Y
